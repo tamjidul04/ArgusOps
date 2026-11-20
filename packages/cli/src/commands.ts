@@ -5,7 +5,7 @@ import { allowProject, consentState, denyProject, detectGates } from "../../core
 import { formatReport, inspectSince, recordReport, watchWorkspace } from "../../core/src/inspect";
 import path from "node:path";
 import { discover, formatDiscovery, knownEditors, realEnv, type Env } from "../../core/src/discover";
-import { removeStaleEntry } from "../../core/src/ide-settings";
+import { projectSettingFiles, removeStaleEntry, removeStaleProjectEntry } from "../../core/src/ide-settings";
 import { snapshotFromRef } from "../../core/src/workspace";
 import { loadPrices } from "../../core/src/prices";
 import type { AgentRecord, Store } from "../../core/src/store";
@@ -333,10 +333,13 @@ export async function disconnect(io: Io, argv: string[], env: Env = realEnv(), c
   const force = argv.includes("--force");
   const bad = argv.find((a) => a !== "--force");
   if (bad) return (io.err(`Unknown option ${bad}. Usage: argus disconnect [--force]`), 1);
-  const files = [path.join(cwd, ".vscode", "settings.json"), ...knownEditors(env).flatMap((e) => e.settingsDirs.map((d) => path.join(d, "settings.json")))];
+  const here = projectSettingFiles(cwd);
+  const files = [here.vscode, ...knownEditors(env).flatMap((e) => e.settingsDirs.map((d) => path.join(d, "settings.json")))];
   let touched = 0;
-  for (const f of [...new Set(files)]) {
-    const r = await removeStaleEntry(f, env.probePort, force);
+  // this folder's Claude settings (what the panel honours), then the editors' settings files
+  const results: Array<[string, Awaited<ReturnType<typeof removeStaleEntry>>]> = [[here.claude, await removeStaleProjectEntry(here.claude, env.probePort, force)]];
+  for (const f of [...new Set(files)]) results.push([f, await removeStaleEntry(f, env.probePort, force)]);
+  for (const [f, r] of results) {
     if (r.action === "removed") {
       touched++;
       io.out(`Removed ${r.url} from ${f}`);

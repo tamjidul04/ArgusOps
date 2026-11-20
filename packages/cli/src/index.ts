@@ -2,7 +2,7 @@ import { parseProxyArgs, parseRunArgs } from "./args";
 import { LocalHub } from "../../core/src/hub";
 import { loadPrices } from "../../core/src/prices";
 import { runAgent } from "../../core/src/run";
-import { pointWorkspaceAtProxy, snippet } from "../../core/src/ide-settings";
+import { pointEditorAtProxy, snippet } from "../../core/src/ide-settings";
 import { Store } from "../../core/src/store";
 import { startControlApi } from "../../core/src/control-api";
 import { webhookNotifier } from "../../core/src/webhooks";
@@ -14,7 +14,7 @@ import { EditorConnections } from "../../core/src/editor-connections";
 import { runTui } from "./tui/app";
 import { createInterface } from "node:readline/promises";
 
-export const VERSION = "0.8.0";
+export const VERSION = "0.8.1";
 
 const HELP = `argus ${VERSION}: supervise your AI coding agents, on your own machine
 
@@ -128,11 +128,11 @@ async function ide(argv: string[]): Promise<number> {
     return 1;
   }
   const baseUrl = `http://127.0.0.1:${parsed.spec.port}`;
-  const r = pointWorkspaceAtProxy(process.cwd(), baseUrl);
+  const r = pointEditorAtProxy(process.cwd(), baseUrl);
   if ("error" in r) {
     out(`${r.error} Add this to it yourself:\n\n${snippet(baseUrl)}\n`);
   } else {
-    out('Set up this folder for Argus. In your editor, run "Developer: Reload Window" once, then use Claude as normal.');
+    out('Set up this folder for Argus. Start a new conversation in the Claude panel (if it does not show up, run "Developer: Reload Window" once).');
     out("Ctrl+C here stops Argus and undoes the setting (reload the window again afterwards).");
   }
   try {

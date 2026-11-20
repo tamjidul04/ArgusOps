@@ -106,3 +106,116 @@ export async function removeStaleEntry(file: string, isLive: (port: number) => P
   fs.writeFileSync(file, Object.keys(next).length === 0 ? "{}\n" : JSON.stringify(next, null, 2) + "\n");
   return { file, action: "removed", url: ours.value };
 }
+
+/* ------------------------------------------------------------------------------------------------------------------
+ * The project's own Claude settings: <folder>/.claude/settings.local.json
+ *
+ * The Claude Code extension declares `claudeCode.environmentVariables` as a machine-scoped setting, and editors ignore
+ * machine-scoped values written in a project's .vscode/settings.json. What does reach the panel is Claude Code itself:
+ * the panel starts it in the project folder, and it reads that folder's `.claude/settings.local.json`, whose `env`
+ * block sets environment variables for the session. It applies to that one folder only, needs no window reload (a new
+ * conversation picks it up), and cannot touch other windows. Verified with the real Claude Code.
+ * ---------------------------------------------------------------------------------------------------------------- */
+
+const CLAUDE_FILE = path.join(".claude", "settings.local.json");
+
+function readJsonObject(file: string): { ok: true; text: string | null; json: Record<string, unknown> } | { ok: false } {
+  let text: string | null = null;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return { ok: true, text: null, json: {} };
+  }
+  if (text.trim() === "") return { ok: true, text, json: {} };
+  try {
+    const v = JSON.parse(text);
+    return v && typeof v === "object" && !Array.isArray(v) ? { ok: true, text, json: v as Record<string, unknown> } : { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+const isLoopbackUrl = (v: unknown): v is string => typeof v === "string" && LOOPBACK.test(v);
+
+/** The settings object without ArgusOps' env entry (and without an `env` that is then empty). The user's own entries stay. */
+export function withoutClaudeEnvEntry(json: Record<string, unknown>): Record<string, unknown> {
+  const env = json.env;
+  if (!env || typeof env !== "object" || Array.isArray(env) || !isLoopbackUrl((env as Record<string, unknown>)[VAR])) return json;
+  const rest = { ...(env as Record<string, unknown>) };
+  delete rest[VAR];
+  const out = { ...json };
+  if (Object.keys(rest).length) out.env = rest;
+  else delete out.env;
+  return out;
+}
+
+/** Points Claude Code sessions started in this folder at the proxy. Returns the function that puts the file back as it was. */
+export function pointProjectAtProxy(dir: string, baseUrl: string): { undo: () => void } | { error: string } {
+  const file = path.join(dir, CLAUDE_FILE);
+  const folder = path.dirname(file);
+  const read = readJsonObject(file);
+  if (!read.ok) return { error: ".claude/settings.local.json is not valid JSON, so it was left alone." };
+  const json = read.json;
+  if (json.env !== undefined && (typeof json.env !== "object" || json.env === null || Array.isArray(json.env))) return { error: 'The "env" in .claude/settings.local.json is not an object, so it was left alone.' };
+
+  // a crash can leave our entry behind: it must not be remembered as the user's own and put back on exit
+  const cleaned = withoutClaudeEnvEntry(json);
+  const restoreText = read.text === null || cleaned === json ? read.text : Object.keys(cleaned).length ? JSON.stringify(cleaned, null, 2) + "\n" : null;
+
+  const next = { ...json, env: { ...((json.env as Record<string, unknown> | undefined) ?? {}), [VAR]: baseUrl } };
+  const createdFolder = !fs.existsSync(folder);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(next, null, 2) + "\n");
+  return {
+    undo() {
+      try {
+        if (restoreText === null) {
+          fs.rmSync(file, { force: true });
+          if (createdFolder) fs.rmdirSync(folder);
+        } else fs.writeFileSync(file, restoreText);
+      } catch {
+        /* best effort */
+      }
+    },
+  };
+}
+
+/** Removes ArgusOps' env entry from a project's Claude settings when the proxy it points at is gone (or `force`). */
+export async function removeStaleProjectEntry(file: string, isLive: (port: number) => Promise<boolean>, force = false): Promise<DisconnectResult> {
+  const read = readJsonObject(file);
+  if (!read.ok) return { file, action: "none" };
+  const env = read.json.env;
+  const url = env && typeof env === "object" && !Array.isArray(env) ? (env as Record<string, unknown>)[VAR] : undefined;
+  if (!isLoopbackUrl(url)) return { file, action: "none" };
+  const port = Number(LOOPBACK.exec(url)![1]);
+  if (!force && (await isLive(port))) return { file, action: "kept-live", url };
+  const next = withoutClaudeEnvEntry(read.json);
+  if (Object.keys(next).length === 0) {
+    fs.rmSync(file, { force: true });
+    try {
+      fs.rmdirSync(path.dirname(file)); // only succeeds if it is now empty
+    } catch {
+      /* not empty: leave it */
+    }
+  } else fs.writeFileSync(file, JSON.stringify(next, null, 2) + "\n");
+  return { file, action: "removed", url };
+}
+
+/**
+ * Connects a project folder to the proxy: the project's Claude settings (what the panel honours) and, for older
+ * versions of the extension that read it, the workspace setting. Undo puts both back.
+ */
+export function pointEditorAtProxy(dir: string, baseUrl: string): { undo: () => void } | { error: string } {
+  const project = pointProjectAtProxy(dir, baseUrl);
+  if ("error" in project) return project;
+  const workspace = pointWorkspaceAtProxy(dir, baseUrl); // a settings file with comments is fine to skip: the project file is what counts
+  return {
+    undo() {
+      project.undo();
+      if (!("error" in workspace)) workspace.undo();
+    },
+  };
+}
+
+/** Files ArgusOps may have written in a project folder. */
+export const projectSettingFiles = (dir: string) => ({ claude: path.join(dir, CLAUDE_FILE), vscode: path.join(dir, ".vscode", "settings.json") });

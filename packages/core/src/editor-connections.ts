@@ -4,15 +4,15 @@ import path from "node:path";
 import { JobError } from "./autopilot-jobs";
 import { checkProjectFolder } from "./autopilot-runner";
 import { LocalHub } from "./hub";
-import { pointWorkspaceAtProxy, removeStaleEntry } from "./ide-settings";
+import { pointEditorAtProxy, projectSettingFiles, removeStaleEntry, removeStaleProjectEntry } from "./ide-settings";
 import { loadPrices } from "./prices";
 import { runAgent } from "./run";
 import type { Store } from "./store";
 
 /**
  * Connecting the Claude Code panel in an editor (VS Code, Antigravity, Cursor) from the app: what `argus ide` does in a
- * terminal. For a project folder, the engine starts a supervising proxy and writes one workspace setting pointing the
- * panel at it. Disconnecting, or closing ArgusOps, puts the settings file back as it was. Folders that were connected
+ * terminal. For a project folder, the engine starts a supervising proxy and points Claude Code sessions started in that
+ * folder at it (the project's .claude/settings.local.json, which the panel honours without a window reload). Disconnecting, or closing ArgusOps, puts the settings file back as it was. Folders that were connected
  * are remembered, so a setting left behind by a crash is removed the next time ArgusOps starts.
  */
 
@@ -77,9 +77,10 @@ export class EditorConnections {
         keep.push(folder);
         continue;
       }
-      const r = await removeStaleEntry(path.join(folder, ".vscode", "settings.json"), (p) => portIsLive(p));
-      if (r.action === "removed") cleaned.push(folder);
-      if (r.action === "kept-live") keep.push(folder);
+      const files = projectSettingFiles(folder);
+      const results = [await removeStaleProjectEntry(files.claude, (p) => portIsLive(p)), await removeStaleEntry(files.vscode, (p) => portIsLive(p))];
+      if (results.some((r) => r.action === "removed")) cleaned.push(folder);
+      if (results.some((r) => r.action === "kept-live")) keep.push(folder);
     }
     this.remember(keep);
     return cleaned;
@@ -117,11 +118,11 @@ export class EditorConnections {
       await done.catch(() => undefined);
       throw new JobError(500, "Could not start the supervisor for that folder.");
     }
-    const pointed = pointWorkspaceAtProxy(folder, url);
+    const pointed = pointEditorAtProxy(folder, url);
     if ("error" in pointed) {
       stop.abort();
       await done.catch(() => undefined);
-      throw new JobError(409, `${pointed.error} Use argus ide in that folder, or remove the comments.`);
+      throw new JobError(409, pointed.error);
     }
     const conn: Live = { folder, url, since: Date.now(), stop, done, undo: pointed.undo };
     this.live.set(folder, conn);

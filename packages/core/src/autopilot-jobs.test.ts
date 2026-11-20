@@ -219,11 +219,16 @@ describe("the control API with Autopilot and editors", () => {
     const call = await api({ store, editors });
     const res = await call("/api/editors/connect", { folder });
     expect(res.status).toBe(200);
+    // the project's Claude settings are what the editor's panel honours; the workspace setting is for older extension versions
+    const claude = path.join(folder, ".claude", "settings.local.json");
     const settings = path.join(folder, ".vscode", "settings.json");
+    expect(JSON.parse(fs.readFileSync(claude, "utf8"))).toEqual({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:59999" } });
     expect(fs.readFileSync(settings, "utf8")).toContain("http://127.0.0.1:59999");
     expect((await (await call("/api/editors")).json()).connections).toHaveLength(1);
     expect((await call("/api/editors/disconnect", { folder })).status).toBe(200);
-    expect(fs.existsSync(settings)).toBe(false); // there was no settings file before
+    expect(fs.existsSync(claude)).toBe(false); // there were no settings files before
+    expect(fs.existsSync(path.join(folder, ".claude"))).toBe(false);
+    expect(fs.existsSync(settings)).toBe(false);
     expect((await call("/api/editors/disconnect", { folder })).status).toBe(404);
   });
 
@@ -232,20 +237,33 @@ describe("the control API with Autopilot and editors", () => {
     const folder = tmp();
     fs.mkdirSync(path.join(folder, ".vscode"));
     fs.writeFileSync(path.join(folder, ".vscode", "settings.json"), JSON.stringify({ "claudeCode.environmentVariables": [{ name: "ANTHROPIC_BASE_URL", value: "http://127.0.0.1:1" }], "editor.tabSize": 2 }));
+    fs.mkdirSync(path.join(folder, ".claude"));
+    fs.writeFileSync(path.join(folder, ".claude", "settings.local.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } }));
     fs.writeFileSync(path.join(store.root, "editor-connections.json"), JSON.stringify([folder]));
     const editors = new EditorConnections({ store });
     expect(await editors.cleanupStale()).toEqual([folder]);
     expect(JSON.parse(fs.readFileSync(path.join(folder, ".vscode", "settings.json"), "utf8"))).toEqual({ "editor.tabSize": 2 });
+    expect(fs.existsSync(path.join(folder, ".claude"))).toBe(false); // nothing of the user's was in it
   });
 
-  it("refuses a settings file with comments rather than rewriting it", async () => {
+  it("refuses a Claude settings file it cannot safely rewrite, and a workspace file with comments does not block connecting", async () => {
     const store = new Store(tmp());
-    const folder = tmp();
-    fs.mkdirSync(path.join(folder, ".vscode"));
-    fs.writeFileSync(path.join(folder, ".vscode", "settings.json"), '{ // mine\n "a": 1 }');
-    const editors = new EditorConnections({ store, run: (o) => new Promise((r) => (o.onReady?.("http://127.0.0.1:59998"), o.stopSignal?.addEventListener("abort", () => r(0)))) });
+    const run = (o: RunOptions) => new Promise<number>((r) => (o.onReady?.("http://127.0.0.1:59998"), o.stopSignal?.addEventListener("abort", () => r(0))));
+    const editors = new EditorConnections({ store, run });
     closers.push(() => editors.close());
-    await expect(editors.connect(folder)).rejects.toThrow(/comments/);
+
+    const bad = tmp();
+    fs.mkdirSync(path.join(bad, ".claude"));
+    fs.writeFileSync(path.join(bad, ".claude", "settings.local.json"), '{ // mine\n "a": 1 }');
+    await expect(editors.connect(bad)).rejects.toThrow(/not valid JSON/);
     expect(editors.list()).toHaveLength(0);
+    expect(fs.readFileSync(path.join(bad, ".claude", "settings.local.json"), "utf8")).toContain("// mine");
+
+    const commented = tmp();
+    fs.mkdirSync(path.join(commented, ".vscode"));
+    fs.writeFileSync(path.join(commented, ".vscode", "settings.json"), '{ // mine\n "a": 1 }');
+    await editors.connect(commented); // the project file is what counts
+    expect(JSON.parse(fs.readFileSync(path.join(commented, ".claude", "settings.local.json"), "utf8")).env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:59998");
+    expect(fs.readFileSync(path.join(commented, ".vscode", "settings.json"), "utf8")).toContain("// mine"); // untouched
   });
 });

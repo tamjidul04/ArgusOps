@@ -623,7 +623,7 @@ function editorsPage() {
         await api("/api/editors/connect", { folder: folder.value() });
         state.drafts.delete("ed:folder");
       }, "plus"))));
-    out.append(h("div", { class: "notice info" }, "After connecting, run ", h("strong", null, "Developer: Reload Window"), " in that editor once. Reloading restarts the Claude panel, so connect before you start a chat. Disconnecting (or closing ArgusOps) undoes the setting."));
+    out.append(h("div", { class: "notice info" }, "After connecting, start a ", h("strong", null, "new conversation"), " in that folder's Claude panel: conversations that were already open keep their old settings. Only that folder is affected, and no reload is needed. If it does not show up here, run ", h("strong", null, "Developer: Reload Window"), " in that editor once. Disconnecting (or closing ArgusOps) undoes it."));
   } else out.append(h("div", { class: "notice info" }, "Connect editors from the desktop app, or run ", code("argus ide"), " in the project folder."));
   out.append(h("h2", null, "Connected"));
   out.append(conns.length

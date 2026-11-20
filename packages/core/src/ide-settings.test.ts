@@ -101,3 +101,76 @@ describe("crash safety", () => {
     expect((await removeStaleEntry(path.join(d, "missing.json"), async () => false)).action).toBe("none");
   });
 });
+
+describe("the project's Claude settings (what the editor's panel honours)", () => {
+  it("adds the env entry, keeps the user's own settings, and undo puts the file back exactly", async () => {
+    const { pointProjectAtProxy } = await import("./ide-settings");
+    const d = tmp();
+    fs.mkdirSync(path.join(d, ".claude"));
+    const file = path.join(d, ".claude", "settings.local.json");
+    const original = JSON.stringify({ permissions: { allow: ["Bash(npm test)"] }, env: { FOO: "bar" } }, null, 2) + "\n";
+    fs.writeFileSync(file, original);
+    const r = pointProjectAtProxy(d, "http://127.0.0.1:5555");
+    expect("undo" in r).toBe(true);
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ permissions: { allow: ["Bash(npm test)"] }, env: { FOO: "bar", ANTHROPIC_BASE_URL: "http://127.0.0.1:5555" } });
+    (r as { undo: () => void }).undo();
+    expect(fs.readFileSync(file, "utf8")).toBe(original);
+  });
+
+  it("creates the file and folder when there are none, and undo removes both", async () => {
+    const { pointProjectAtProxy } = await import("./ide-settings");
+    const d = tmp();
+    const r = pointProjectAtProxy(d, "http://127.0.0.1:5556");
+    expect(fs.existsSync(path.join(d, ".claude", "settings.local.json"))).toBe(true);
+    (r as { undo: () => void }).undo();
+    expect(fs.existsSync(path.join(d, ".claude"))).toBe(false);
+  });
+
+  it("refuses a file that is not valid JSON, and an env that is not an object", async () => {
+    const { pointProjectAtProxy } = await import("./ide-settings");
+    const d = tmp();
+    fs.mkdirSync(path.join(d, ".claude"));
+    const file = path.join(d, ".claude", "settings.local.json");
+    fs.writeFileSync(file, '{ // mine\n "a": 1 }');
+    expect("error" in pointProjectAtProxy(d, "http://127.0.0.1:1")).toBe(true);
+    expect(fs.readFileSync(file, "utf8")).toContain("// mine");
+    fs.writeFileSync(file, JSON.stringify({ env: ["x"] }));
+    expect("error" in pointProjectAtProxy(d, "http://127.0.0.1:1")).toBe(true);
+  });
+
+  it("does not remember an entry a crash left behind as the user's own", async () => {
+    const { pointProjectAtProxy } = await import("./ide-settings");
+    const d = tmp();
+    fs.mkdirSync(path.join(d, ".claude"));
+    const file = path.join(d, ".claude", "settings.local.json");
+    fs.writeFileSync(file, JSON.stringify({ model: "claude-haiku-5-5", env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:1" } }));
+    const r = pointProjectAtProxy(d, "http://127.0.0.1:2") as { undo: () => void };
+    r.undo();
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ model: "claude-haiku-5-5" });
+  });
+
+  it("removeStaleProjectEntry removes a dead entry, keeps a live one unless forced, and deletes a file it leaves empty", async () => {
+    const { removeStaleProjectEntry } = await import("./ide-settings");
+    const d = tmp();
+    fs.mkdirSync(path.join(d, ".claude"));
+    const file = path.join(d, ".claude", "settings.local.json");
+    fs.writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:47821", KEEP: "1" } }));
+    expect((await removeStaleProjectEntry(file, async () => true)).action).toBe("kept-live");
+    expect((await removeStaleProjectEntry(file, async () => false)).action).toBe("removed");
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ env: { KEEP: "1" } });
+    fs.writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://127.0.0.1:47821" } }));
+    expect((await removeStaleProjectEntry(file, async () => true, true)).action).toBe("removed");
+    expect(fs.existsSync(file)).toBe(false);
+    expect((await removeStaleProjectEntry(file, async () => false)).action).toBe("none");
+  });
+
+  it("an entry that is not a local address is never touched", async () => {
+    const { removeStaleProjectEntry } = await import("./ide-settings");
+    const d = tmp();
+    fs.mkdirSync(path.join(d, ".claude"));
+    const file = path.join(d, ".claude", "settings.local.json");
+    fs.writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://gateway.example.com" } }));
+    expect((await removeStaleProjectEntry(file, async () => false, true)).action).toBe("none");
+    expect(fs.readFileSync(file, "utf8")).toContain("gateway.example.com");
+  });
+});
