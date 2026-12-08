@@ -41,8 +41,7 @@ yarn-error.log*
 # built CLI bundle
 /packages/cli/dist/
 
-# built extension and packages
-/packages/vscode/out/
+# built packages
 *.vsix
 
 # local AI-agent tooling and scaffolding, not part of the product

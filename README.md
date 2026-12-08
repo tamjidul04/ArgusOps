@@ -125,7 +125,7 @@ npm run cli:build        # builds packages/cli/dist
 npm run test:desktop     # launches the real desktop app (needs a display)
 ```
 
-Code layout: `packages/core` (the engine), `packages/cli` (commands and terminal app), `packages/ui` (the app's screens), `packages/desktop` (Electron). `packages/vscode` (an older editor extension) is paused and not published. ArgusOps used to have a hosted website; it was removed, and the last version is the git tag `hosted-v1`.
+Code layout: `packages/core` (the engine), `packages/cli` (commands and terminal app), `packages/ui` (the app's screens), `packages/desktop` (Electron). ArgusOps used to have a hosted website; it was removed, and the last version is the git tag `hosted-v1`.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as described in [SECURITY.md](SECURITY.md).
 
